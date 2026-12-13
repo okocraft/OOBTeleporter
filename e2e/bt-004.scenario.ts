@@ -1,15 +1,5 @@
-import { scenario } from "@okocraft/paper-e2e";
-import {
-  centre,
-  died,
-  isAt,
-  MOVE_TIMEOUT_MS,
-  prepareWorld,
-  spectate,
-  SPAWN,
-  teleportAnswers,
-  STAY_WINDOW_MS,
-} from "./support.ts";
+import { blockCentre, scenario } from "@okocraft/paper-e2e";
+import { MOVE_TIMEOUT_MS, SPAWN, STAY_WINDOW_MS, isAt, prepareWorld } from "./support.ts";
 
 const NETHER = "minecraft:the_nether";
 const OVERWORLD = "minecraft:overworld";
@@ -25,9 +15,10 @@ export default scenario({
   bots: ["Alice", "Bob"],
   async run(env, t) {
     const [alice, bob] = [env.bot("Alice"), env.bot("Bob")];
-    prepareWorld(env);
-    spectate(env, "Alice", "Bob");
-    const answer = await env.inWorld(NETHER, "worldborder set 40");
+    await prepareWorld(env);
+    env.spectate("Alice", "Bob");
+    await env.setWorldBorder({ size: 40, world: NETHER });
+    const netherBorder = await env.worldBorderSize(NETHER);
     // The player who must stay is placed first, so the scan that moves Alice has seen Bob too.
     await env.teleport("Bob", OVERWORLD_FAR.x, OVERWORLD_FAR.y, OVERWORLD_FAR.z, {
       world: OVERWORLD,
@@ -54,21 +45,19 @@ export default scenario({
           key: "moved-in-nether",
           title: "Alice is moved back inside the nether border, still in the nether, alive",
           observed: {
-            netherBorder: answer,
-            teleports: teleportAnswers(env, "Alice"),
+            netherBorder,
+            teleports: env.teleportAnswers("Alice"),
             alice: alicePos,
-            aliceDied: died(alice),
+            aliceDied: alice.died,
           },
           expect: {
-            "the nether border was set to 40": answer.some((line) =>
-              /Set the world border to 40\.0 block/.test(line),
-            ),
-            "Alice was put at 200 in the nether": teleportAnswers(env, "Alice").some((l) =>
-              l.includes("200.500000"),
-            ),
+            "the nether border is 40": netherBorder === 40,
+            "Alice was put at 200 in the nether": env
+              .teleportAnswers("Alice")
+              .some((l) => l.includes("200.500000")),
             "Alice is in the nether, back inside its border": moved,
             "she is not at the overworld spawn's x/z": awayFromSpawn,
-            "she did not die": !died(alice),
+            "she did not die": !alice.died,
           },
         });
         await t.checkAbsent({
@@ -79,11 +68,11 @@ export default scenario({
             ms: STAY_WINDOW_MS,
             reason: "two scan periods: at least one full scan runs after Alice's move",
           },
-          observe: async () => ({ bob: await env.position("Bob"), bobDied: died(bob) }),
+          observe: async () => ({ bob: await env.position("Bob"), bobDied: bob.died }),
           expect: ({ bob: p, bobDied }) => ({
             "Bob is still in the overworld where he was put": isAt(p, {
               world: OVERWORLD,
-              ...centre(OVERWORLD_FAR.x, OVERWORLD_FAR.y, OVERWORLD_FAR.z),
+              ...blockCentre(OVERWORLD_FAR.x, OVERWORLD_FAR.y, OVERWORLD_FAR.z),
             }),
             "Bob did not die and respawn": !bobDied,
           }),

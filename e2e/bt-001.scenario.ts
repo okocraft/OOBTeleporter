@@ -1,15 +1,5 @@
-import { scenario } from "@okocraft/paper-e2e";
-import {
-  centre,
-  died,
-  isAt,
-  isAtSpawn,
-  MOVE_TIMEOUT_MS,
-  prepareWorld,
-  spectate,
-  STAY_WINDOW_MS,
-  teleportAnswers,
-} from "./support.ts";
+import { blockCentre, scenario } from "@okocraft/paper-e2e";
+import { MOVE_TIMEOUT_MS, STAY_WINDOW_MS, isAt, isAtSpawn, prepareWorld } from "./support.ts";
 
 const INSIDE = { x: 5, y: -60, z: 5 } as const;
 const OUTSIDE_A = { x: 40, y: -60, z: 40 } as const;
@@ -21,9 +11,9 @@ export default scenario({
   bots: ["Alice", "Bob", "Carol"],
   async run(env, t) {
     const [alice, bob, carol] = [env.bot("Alice"), env.bot("Bob"), env.bot("Carol")];
-    prepareWorld(env);
-    env.server.command("worldborder set 40");
-    spectate(env, "Alice", "Carol");
+    await prepareWorld(env);
+    await env.setWorldBorder({ size: 40 });
+    env.spectate("Alice", "Carol");
     await env.teleport("Alice", 2, -60, -2);
     await env.teleport("Carol", -2, -60, 2);
     await env.teleport("Bob", INSIDE.x, INSIDE.y, INSIDE.z);
@@ -42,20 +32,20 @@ export default scenario({
         title: "Alice and Carol end at the world spawn, alive",
         observed: {
           inside: before,
-          teleports: [...teleportAnswers(env, "Alice"), ...teleportAnswers(env, "Carol")],
+          teleports: [...env.teleportAnswers("Alice"), ...env.teleportAnswers("Carol")],
           alice: await env.position("Alice"),
           carol: await env.position("Carol"),
-          aliceDied: died(alice),
-          carolDied: died(carol),
+          aliceDied: alice.died,
+          carolDied: carol.died,
         },
         expect: {
           "both were inside before they were put outside": before.every(
             (p) => p !== null && Math.abs(p.x) < 5 && Math.abs(p.z) < 5,
           ),
           "both teleports were accepted":
-            teleportAnswers(env, "Alice").length >= 2 && teleportAnswers(env, "Carol").length >= 2,
+            env.teleportAnswers("Alice").length >= 2 && env.teleportAnswers("Carol").length >= 2,
           "Alice and Carol are at the spawn": moved,
-          "nobody died on the way": !died(alice) && !died(carol),
+          "nobody died on the way": !alice.died && !carol.died,
         },
       });
     });
@@ -70,11 +60,11 @@ export default scenario({
           reason:
             "two scan periods: at least one full scan of every player runs after the move above",
         },
-        observe: async () => ({ bob: await env.position("Bob"), bobDied: died(bob) }),
+        observe: async () => ({ bob: await env.position("Bob"), bobDied: bob.died }),
         expect: ({ bob: p, bobDied }) => ({
           "Bob is still where he was put": isAt(p, {
             world: "minecraft:overworld",
-            ...centre(INSIDE.x, INSIDE.y, INSIDE.z),
+            ...blockCentre(INSIDE.x, INSIDE.y, INSIDE.z),
           }),
           "Bob did not die and respawn": !bobDied,
         }),
@@ -91,14 +81,14 @@ export default scenario({
         key: "repeated",
         title: "The scan repeats: Alice is moved a second time",
         observed: {
-          teleports: teleportAnswers(env, "Alice"),
+          teleports: env.teleportAnswers("Alice"),
           alice: await env.position("Alice"),
-          aliceDied: died(alice),
+          aliceDied: alice.died,
         },
         expect: {
-          "Alice was put outside twice": teleportAnswers(env, "Alice").length >= 3,
+          "Alice was put outside twice": env.teleportAnswers("Alice").length >= 3,
           "Alice is at the spawn again": again,
-          "she did not die": !died(alice),
+          "she did not die": !alice.died,
         },
       });
     });

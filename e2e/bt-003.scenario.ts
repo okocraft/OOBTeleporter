@@ -1,16 +1,5 @@
-import { scenario } from "@okocraft/paper-e2e";
-import {
-  absorb,
-  centre,
-  died,
-  isAt,
-  isAtSpawn,
-  MOVE_TIMEOUT_MS,
-  prepareWorld,
-  spectate,
-  teleportAnswers,
-  STAY_WINDOW_MS,
-} from "./support.ts";
+import { blockCentre, scenario } from "@okocraft/paper-e2e";
+import { MOVE_TIMEOUT_MS, STAY_WINDOW_MS, isAt, isAtSpawn, prepareWorld } from "./support.ts";
 
 /** minHeight (-64) - 256 of the flat overworld (CB-003): below it a player is moved. */
 const DEPTH_LIMIT = -320;
@@ -24,9 +13,9 @@ export default scenario({
   bots: ["Alice", "Bob", "Carol"],
   async run(env, t) {
     const [alice, bob, carol] = [env.bot("Alice"), env.bot("Bob"), env.bot("Carol")];
-    prepareWorld(env);
-    spectate(env, "Alice", "Bob", "Carol");
-    absorb(env, "Alice", "Bob", "Carol");
+    await prepareWorld(env);
+    env.spectate("Alice", "Bob", "Carol");
+    env.absorb("Alice", "Bob", "Carol");
     // The players who must stay are placed first, so the scan that moves Alice has seen them too.
     await env.teleport("Bob", ABOVE.x, ABOVE.y, ABOVE.z);
     await env.teleport("Carol", EXACT.x, EXACT.y, EXACT.z);
@@ -43,16 +32,16 @@ export default scenario({
           key: "moved",
           title: "Alice, one block below the limit, ends at the world spawn, alive",
           observed: {
-            teleports: teleportAnswers(env, "Alice"),
+            teleports: env.teleportAnswers("Alice"),
             alice: await env.position("Alice"),
-            aliceDied: died(alice),
+            aliceDied: alice.died,
           },
           expect: {
-            "Alice was put at Y -321": teleportAnswers(env, "Alice").some((l) =>
-              l.includes("-321.000000"),
-            ),
+            "Alice was put at Y -321": env
+              .teleportAnswers("Alice")
+              .some((l) => l.includes("-321.000000")),
             "Alice is at the spawn": moved,
-            "she did not die": !died(alice),
+            "she did not die": !alice.died,
           },
         });
         await t.checkAbsent({
@@ -66,17 +55,17 @@ export default scenario({
           observe: async () => ({
             bob: await env.position("Bob"),
             carol: await env.position("Carol"),
-            bobDied: died(bob),
-            carolDied: died(carol),
+            bobDied: bob.died,
+            carolDied: carol.died,
           }),
           expect: ({ bob: b, carol: c, bobDied, carolDied }) => ({
             "Bob is still where he was put": isAt(b, {
               world: "minecraft:overworld",
-              ...centre(ABOVE.x, ABOVE.y, ABOVE.z),
+              ...blockCentre(ABOVE.x, ABOVE.y, ABOVE.z),
             }),
             "Carol is still where she was put": isAt(c, {
               world: "minecraft:overworld",
-              ...centre(EXACT.x, EXACT.y, EXACT.z),
+              ...blockCentre(EXACT.x, EXACT.y, EXACT.z),
             }),
             "neither died and respawned": !bobDied && !carolDied,
           }),
