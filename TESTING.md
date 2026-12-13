@@ -7,20 +7,22 @@ These tests provide the minimum in-game smoke coverage needed before releasing O
 - A player outside the world border of their world is moved to that world's spawn, and the scan repeats.
 - A player below the void limit (the world's minimum height minus 256) is moved to the spawn; players at or above it are not.
 - Players inside the border and above the limit are left alone.
+- A world spawn that is itself outside the border or below the limit is not used as a target: nobody is teleported there, and the world is reported once.
+- A player who quits does not disturb the scan of the others, and a player who rejoins is scanned.
 - The border and the spawn of the player's own world are used, and the player stays in that world.
 - No ERROR or FATAL line appears in the server log during the test flow.
 
-The Baseline Smoke Tests below are automated in [`e2e/`](e2e), one scenario file per plan item (`OP-000`, `BT-001` to `BT-004`). They run on a real Paper server with bot players: build the plugin with `./gradlew build`, then run `paper-e2e run` in `e2e/` (the version of `paper-e2e` is pinned in `e2e/e2e.config.json`; see its [README](https://github.com/okocraft/public-ops/tree/main/paper-e2e)), or start the `E2E` workflow before a release. Bots that are put out of bounds are spectators (no void, border or fall damage), and a bot that was shown a death fails the check, because a respawn at the world spawn would look like the plugin's move.
+The Baseline Smoke Tests below are automated in [`e2e/`](e2e), one scenario file per plan item (`OP-000`, `BT-001` to `BT-006`). They run on a real Paper server with bot players: build the plugin with `./gradlew build`, then run `paper-e2e run` in `e2e/` (the version of `paper-e2e` is pinned in `e2e/e2e.config.json`; see its [README](https://github.com/okocraft/public-ops/tree/main/paper-e2e)), or start the `E2E` workflow before a release. Bots that are put out of bounds are spectators (no void, border or fall damage), and a bot that was shown a death fails the check, because a respawn at the world spawn would look like the plugin's move.
 
 ## Core Behaviors
 
 ### CB-001: Periodic scan
 
 Description:
-On enable, an asynchronous task runs every three seconds (first run after three seconds) and checks every online player. Nothing is event-driven, so a player is moved at most about one scan period after the condition starts.
+On enable, an asynchronous task runs every three seconds (first run after three seconds). It reads no player or world state: it only hands every online player to that player's own entity scheduler, where the check runs. Nothing is event-driven, so a player is moved at most about one scan period after the condition starts.
 
 Importance:
-This is the only trigger of the plugin. If the task does not run or stops after the first run, no player is ever moved.
+This is the only trigger of the plugin. If the task does not run or stops after the first run, no player is ever moved. Player and world state is region-owned, so it must be read on the player's scheduler (the Paper/Folia threading guideline); a bot cannot observe the thread, only that the checks still run and no error is logged.
 
 Related code:
 - `src/main/java/net/okocraft/oobteleporter/OOBTeleporterPlugin.java`
@@ -28,7 +30,7 @@ Related code:
 ### CB-002: Outside the world border
 
 Description:
-A player whose location is not inside the border of their current world is teleported to that world's spawn location. This holds whether the player moved out or the border changed around them.
+A player whose location is not inside the border of their current world is teleported to that world's spawn location, provided the spawn is valid (CB-007). This holds whether the player moved out or the border changed around them.
 
 Importance:
 This is the plugin's documented purpose.
@@ -39,7 +41,7 @@ Related code:
 ### CB-003: Void depth
 
 Description:
-A player whose Y is below the world's minimum height minus 256 (-320 in the overworld) is teleported to the world's spawn location. A player exactly at that Y is not moved.
+A player whose Y is below the world's minimum height minus 256 (-320 in the overworld) is teleported to the world's spawn location, provided the spawn is valid (CB-007). A player exactly at that Y is not moved.
 
 Importance:
 It recovers players who fell out of the world.
@@ -69,13 +71,24 @@ Dimensions have their own borders and spawns; moving a player across worlds woul
 Related code:
 - `src/main/java/net/okocraft/oobteleporter/OOBTeleporterPlugin.java`
 
-### CB-006: Shutdown
+### CB-006: Shutdown and quitting players
 
 Description:
-`onDisable` cancels the scan task.
+`onDisable` cancels the scan task. The per-player work is scheduled on the player's entity scheduler, which the server retires when the player quits; the plugin keeps no per-player state.
 
 Importance:
-A task that outlives the plugin would run stale code. Not automated (see Test Design Notes).
+A task that outlives the plugin would run stale code. The cancellation is not observable (see Test Design Notes); that a quit and a rejoin do not break the scan is automated in BT-006.
+
+Related code:
+- `src/main/java/net/okocraft/oobteleporter/OOBTeleporterPlugin.java`
+
+### CB-007: A spawn that is out of bounds
+
+Description:
+When the world spawn is itself not valid (outside the world border, or Y below the depth limit), nobody is teleported to it: the player stays where they are. The plugin logs one warning for that world and does not repeat it every scan; the warning is armed again as soon as a scan sees a valid spawn for a world that has a player (and on a plugin restart). Void-depth players are not rescued either while the spawn is invalid: this is a deliberate compatibility change.
+
+Importance:
+Teleporting to such a spawn only restarts the condition and would repeat every three seconds. The reports must not flood the log.
 
 Related code:
 - `src/main/java/net/okocraft/oobteleporter/OOBTeleporterPlugin.java`
@@ -88,7 +101,7 @@ Platform:
 Paper
 
 Usage:
-`getAsyncScheduler().runAtFixedRate(...)` starts the scan; the returned `ScheduledTask` is cancelled on disable.
+`getAsyncScheduler().runAtFixedRate(...)` starts the periodic dispatch; the returned `ScheduledTask` is cancelled on disable. `Player#getScheduler().run(...)` runs the check on the player's own scheduler.
 
 Affected behaviors:
 - CB-001
@@ -97,9 +110,11 @@ Affected behaviors:
 Regression risks:
 - The scan does not start or runs only once. (The period itself is not measured: any period within the bounded wait passes.)
 - The task is not cancelled on disable.
+- The entity scheduler rejects the task (the player is gone or retired) and it is silently dropped, or throws.
 
 Relevant APIs / concepts:
 - `AsyncScheduler#runAtFixedRate`
+- `EntityScheduler#run`
 - `ScheduledTask#cancel`
 
 Related code:
@@ -118,10 +133,11 @@ Affected behaviors:
 - CB-003
 - CB-004
 - CB-005
+- CB-007
 
 Regression risks:
 - Border membership, minimum height or spawn semantics change (for example the global world spawn of recent Minecraft versions).
-- Reading these values from the scheduler thread stops working.
+- These values are read off the owning thread (the check must run on the player's scheduler).
 
 Relevant APIs / concepts:
 - `WorldBorder#isInside`
@@ -287,23 +303,59 @@ Covers:
 - DP-002
 - DP-003
 
-## Held Cases (suspected bugs)
+### BT-005: A spawn outside the border is not a teleport target
 
-These are not automated, so they have no BT or OP id. A passing test would only conform to the current behavior.
+Purpose:
+Verify that a world spawn that is itself out of bounds is not used: players are not teleported there on every scan, the world is reported once, and the report is armed again by a scan that sees a valid spawn.
 
-### Off-thread reads of player and world state
+Setup:
+1. Log in A and B (spectators); border size 40; spawn 8 -60 8 (valid).
 
-The scan runs on Paper's async scheduler and calls `Player#getWorld`, `Player#getLocation`, `World#getWorldBorder`, `WorldBorder#isInside` and `World#getSpawnLocation` there (`OOBTeleporterPlugin.java:21-23`, `:30-39`). Region-owned entity and location state must not be read off the owning thread (OKOCRAFT Paper/Folia threading guideline); the reads should happen on the player's scheduler. It works in practice on Paper, so a bot cannot show it; the `server-errors` check of every scenario only shows that no exception occurred.
+Operation:
+1. Put A outside the border and wait until she is at the spawn (control).
+2. Set the world spawn to 100 -60 100 (outside the border), put A and B outside, and watch for two scan periods.
+3. Set the spawn back to 8 -60 8, put A and B back inside by hand, and wait two scan periods (nobody is outside, so the scan only sees the valid spawn).
+4. Set the spawn to 100 -60 100 again, put A outside and wait for the warning.
 
-### Endless teleport when the spawn is itself out of bounds
+Pass criteria:
+- With the valid spawn, A ends at the spawn and nothing is reported.
+- With the invalid spawn, A and B are still where they were put after two scan periods, nobody died (control: A was moved with a valid spawn in the same scenario), and exactly one warning was logged for the world.
+- The next invalid spawn is reported again, although no player was outside while the spawn was valid, and A is not moved.
 
-`world.getSpawnLocation()` is not checked against the border or the depth limit (`OOBTeleporterPlugin.java:36-39`). When the spawn is outside the border (or below the limit), a player is teleported to it every three seconds. Whether the plugin should handle that is a specification question.
+The depth-limit half of an invalid spawn (a spawn below `minHeight - 256`) is not automated: `setworldspawn` cannot place the spawn that deep.
+
+Covers:
+- CB-007
+- CB-002
+- DP-002
+
+### BT-006: Quitting and rejoining players
+
+Purpose:
+Verify that the per-player scheduling does not break when a player quits (the entity scheduler is retired), and that a rejoining player is scanned.
+
+Setup:
+1. Log in A and B (spectators); border size 40; spawn 8 -60 8.
+
+Operation:
+1. B quits; wait until the server logs it.
+2. Put A outside the border and wait until she is at the spawn.
+3. B joins again, is put outside, and waits until he is at the spawn.
+
+Pass criteria:
+- B left; A was put outside, ends at the spawn and did not die; B, after rejoining, ends at the spawn and did not die. The `server-errors` check shows that no exception came from the retired scheduler.
+
+Covers:
+- CB-001
+- CB-006
+- DP-001
 
 ## Test Design Notes
 
 - CB-006 (task cancelled on disable) cannot be observed from outside; `server-errors` at shutdown is weak evidence only.
+- That the check runs on the player's scheduler and not on an async thread cannot be seen with bots (Paper does not fail on these reads); it is guaranteed by the code and reviewed against the threading guideline, and BT-001 to BT-006 show that the behavior is unchanged.
 - The scan period is not measured: waits are bounded and return as soon as the condition holds; "stays" checks watch two periods.
-- Not automated, because they need other plugins or are platform behavior rather than a promise of this plugin: the inclusivity of the border edge, another plugin cancelling the teleport, the ignored `teleportAsync` result, dead players, vehicles, a player who logs out outside and rejoins (the same scan path as BT-001).
+- Not automated, because they need other plugins or are platform behavior rather than a promise of this plugin: the inclusivity of the border edge, another plugin cancelling the teleport, the ignored `teleportAsync` result, dead players, vehicles, a player who logs out while outside the border (BT-006 covers a quit and rejoin inside), the depth-limit half of an invalid spawn (`setworldspawn` cannot place it that deep), a quit at the exact moment of a dispatch (a race).
 - `api-version: 1.19` in `plugin.yml` is lower than the Paper APIs the plugin uses (documentation/metadata note only).
 - The class implements `Listener` but registers none, so there is no event behavior.
 
