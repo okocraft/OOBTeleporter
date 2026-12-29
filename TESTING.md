@@ -12,7 +12,7 @@ These tests provide the minimum in-game smoke coverage needed before releasing O
 - The border and the spawn of the player's own world are used, and the player stays in that world.
 - No ERROR or FATAL line appears in the server log during the test flow.
 
-The Baseline Smoke Tests below are automated in [`e2e/`](e2e), one scenario file per plan item (`OP-000`, `BT-001` to `BT-006`). They run on a real Paper server with bot players: build the plugin with `./gradlew build`, then run `paper-e2e run` in `e2e/` (the version of `paper-e2e` is pinned in `e2e/e2e.config.json`; see its [README](https://github.com/okocraft/public-ops/tree/main/paper-e2e)), or start the `E2E` workflow before a release. Bots that are put out of bounds are spectators (no void, border or fall damage), and a bot that was shown a death fails the check, because a respawn at the world spawn would look like the plugin's move.
+The Baseline Smoke Tests below are automated in [`e2e/`](e2e), one scenario file per plan item (`OP-000`, `BT-001` to `BT-006`, without `BT-003` and `BT-005`, which are unit tests). They run on a real Paper server with bot players: build the plugin with `./gradlew build`, then run `paper-e2e run` in `e2e/` (the version of `paper-e2e` is pinned in `e2e/e2e.config.json`; see its [README](https://github.com/okocraft/public-ops/tree/main/paper-e2e)), or start the `E2E` workflow before a release. Bots that are put out of bounds are spectators (no void, border or fall damage), and a bot that was shown a death fails the check, because a respawn at the world spawn would look like the plugin's move.
 
 ## Core Behaviors
 
@@ -259,29 +259,6 @@ Covers:
 - DP-002
 - DP-003
 
-### BT-003: The void depth limit
-
-Purpose:
-Verify that a player one block below minimum height minus 256 is moved, and that players one block above and exactly at the limit are not.
-
-Setup:
-1. Log in A, B and C, all spectators with maximum absorption (void damage ignores invulnerability, so the bots below -128 would otherwise die and respawn at the spawn); spawn 8 -60 8, default border.
-2. Teleport B to Y -319, C to Y -320, then A to Y -321 (the limit is bracketed from both sides).
-
-Operation:
-1. Wait until A is at the spawn.
-2. Watch for two scan periods and read B and C.
-
-Pass criteria:
-- A ends at the spawn and did not die.
-- B and C are still where they were put and did not die (control: A was moved in the same scans).
-
-Covers:
-- CB-003
-- CB-004
-- DP-002
-- DP-003
-
 ### BT-004: Only the player's own world counts
 
 Purpose:
@@ -302,32 +279,6 @@ Covers:
 - CB-005
 - DP-002
 - DP-003
-
-### BT-005: A spawn outside the border is not a teleport target
-
-Purpose:
-Verify that a world spawn that is itself out of bounds is not used: players are not teleported there on every scan, the world is reported once, and the report is armed again by a scan that sees a valid spawn.
-
-Setup:
-1. Log in A and B (spectators); border size 40; spawn 8 -60 8 (valid).
-
-Operation:
-1. Put A outside the border and wait until she is at the spawn (control).
-2. Set the world spawn to 100 -60 100 (outside the border), put A and B outside, and watch for two scan periods.
-3. Set the spawn back to 8 -60 8, put A and B back inside by hand, and wait two scan periods (nobody is outside, so the scan only sees the valid spawn).
-4. Set the spawn to 100 -60 100 again, put A outside and wait for the warning.
-
-Pass criteria:
-- With the valid spawn, A ends at the spawn and nothing is reported.
-- With the invalid spawn, A and B are still where they were put after two scan periods, nobody died (control: A was moved with a valid spawn in the same scenario), and exactly one warning was logged for the world.
-- The next invalid spawn is reported again, although no player was outside while the spawn was valid, and A is not moved.
-
-The depth-limit half of an invalid spawn (a spawn below `minHeight - 256`) is not automated: `setworldspawn` cannot place the spawn that deep.
-
-Covers:
-- CB-007
-- CB-002
-- DP-002
 
 ### BT-006: Quitting and rejoining players
 
@@ -350,12 +301,20 @@ Covers:
 - CB-006
 - DP-001
 
+## Verified by unit tests
+
+`BoundsCheckerTest` covers the scan of one player without a server (a mock of the world, its border and the player):
+- The void depth limit (CB-003, and CB-004 for the player exactly at it; formerly `BT-003`): a player below `minHeight - 256` is moved to the spawn, one exactly at it or above is not, and the limit follows the minimum height of the world.
+- A spawn that is out of bounds (CB-007, and CB-002 for a valid spawn that is used; formerly `BT-005`): it is not a teleport target, whether it is outside the border or below the depth limit; the world is reported once, however many scans and players saw it, and again after a scan saw the spawn valid; every world on its own.
+
+The scan of the real server (the dispatch of the async task to the scheduler of each player, then the teleport) stays covered by `BT-001`, `BT-002` and `BT-004`.
+
 ## Test Design Notes
 
 - CB-006 (task cancelled on disable) cannot be observed from outside; `server-errors` at shutdown is weak evidence only.
 - That the check runs on the player's scheduler and not on an async thread cannot be seen with bots (Paper does not fail on these reads); it is guaranteed by the code and reviewed against the threading guideline, and BT-001 to BT-006 show that the behavior is unchanged.
 - The scan period is not measured: waits are bounded and return as soon as the condition holds; "stays" checks watch two periods.
-- Not automated, because they need other plugins or are platform behavior rather than a promise of this plugin: the inclusivity of the border edge, another plugin cancelling the teleport, the ignored `teleportAsync` result, dead players, vehicles, a player who logs out while outside the border (BT-006 covers a quit and rejoin inside), the depth-limit half of an invalid spawn (`setworldspawn` cannot place it that deep), a quit at the exact moment of a dispatch (a race).
+- Not automated, because they need other plugins or are platform behavior rather than a promise of this plugin: the inclusivity of the border edge, another plugin cancelling the teleport, the ignored `teleportAsync` result, dead players, vehicles, a player who logs out while outside the border (BT-006 covers a quit and rejoin inside), a quit at the exact moment of a dispatch (a race).
 - `api-version: 1.19` in `plugin.yml` is lower than the Paper APIs the plugin uses (documentation/metadata note only).
 - The class implements `Listener` but registers none, so there is no event behavior.
 
